@@ -11,7 +11,7 @@ For apps sharing a domain, the next SDK release supports Expo plugin surface sco
 }
 ```
 
-Use the canonical surface path for each app. The plugin preserves existing filters and rejects conflicting broad filters that would still capture the whole host; update those filters explicitly before prebuilding. Static path scopes apply on older Android versions too. Edge's dynamic rules refine the same scope on Android 15+. Signed-device verification is still required. This option is unreleased and is not in published 0.2.15.
+Use the canonical surface path for each app. The plugin preserves existing filters and rejects conflicting broad filters that would still capture the whole host; update those filters explicitly before prebuilding. Static path scopes apply on older Android versions too. Edge's dynamic rules refine the same scope on Android 15+. Signed-device verification is still required. This option is available in 0.2.16.
 
 Deep linking, deferred deep linking, and attribution for React Native and Expo apps.
 
@@ -29,7 +29,7 @@ Deep linking, deferred deep linking, and attribution for React Native and Expo a
 
 - A LinkMe app with iOS bundle ID and Android package name configured
 - API keys (`appId` and `appKey`) from **App Settings > API Keys**
-- React Native 0.72+ for bare apps, or Expo SDK 58 (the bundled example uses RN 0.88)
+- React Native 0.72+ for bare apps, or Expo SDK 58 (the bundled example uses RN 0.88.1)
 - Node.js 22+ for the SDK development and release tooling
 
 The Expo config plugin is an optional peer dependency. Expo applications
@@ -68,6 +68,10 @@ Add the config plugin to `app.json`:
 ```
 
 The Expo config plugin automatically sets up Associated Domains (iOS) and App Links intent filters (Android). For bare React Native projects, configure these manually following the [iOS](https://help.li-nk.me/hc/link-me/en/developer-setup/ios-setup-guide) and [Android](https://help.li-nk.me/hc/link-me/en/developer-setup/android-setup-guide) setup guides.
+
+### Native dependency management
+
+The React Native SDK is distributed through npm and has no LinkMe iOS podspec or standalone Swift package. Its bundled Expo example still uses the Expo-generated CocoaPods project to link upstream React Native and Expo modules; that pod graph does not install a LinkMe iOS SDK.
 
 ### 4. Initialize and handle links
 

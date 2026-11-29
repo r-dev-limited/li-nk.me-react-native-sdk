@@ -2,7 +2,7 @@
 
 All notable changes to the LinkMe React Native SDK.
 
-## Unreleased
+## 0.2.16 - 2026-11-30
 
 - Bound HTTP fetch/body operations to a configurable 15-second default and expose `cancelPendingRequests()`. Reconfigure, dispose and identity changes cancel pending work; late responses and reentrant lifecycle changes cannot deliver stale routes.
 
@@ -12,9 +12,10 @@ All notable changes to the LinkMe React Native SDK.
 
 - Add per-host `pathPrefixes` to the Expo plugin for Android apps sharing a link domain; reject conflicting existing filters and preserve idempotent prebuilds.
 - Upgrade the Expo config plugin tooling to 58.0.10.
-- Upgrade the example to Expo SDK 58, React Native 0.88.0, the matching React 19.3 release, and Jest 30.
+- Upgrade the example to Expo SDK 58.1 and React Native 0.88.1, with React 19.3 and Jest 30.
 - Regenerate native example projects and enable Metro package exports required by the current React Native runtime.
 - Avoid Xcode 27 quiet-mode diagnostics and redundant scene launches in iOS consumer tests.
+- Keep the Expo example's React and React DOM versions aligned so clean npm installs resolve without legacy peer handling.
 
 ## 0.2.15
 

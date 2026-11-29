@@ -52,8 +52,8 @@ const packageJson = JSON.parse(await readFile(packagePath, 'utf8'));
 packageJson.dependencies['@li-nk.me/react-native-sdk'] = `file:../${archive}`;
 await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 
-await run('npm', ['install', '--package-lock-only', '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], consumerRoot);
-await run('npm', ['ci', '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], consumerRoot);
+await run('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], consumerRoot);
+await run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], consumerRoot);
 await run('npx', ['tsc', '--noEmit', '-p', 'tsconfig.json'], consumerRoot);
 // Expo Doctor's npm-explain checks report intentionally absent optional
 // packages as failures on npm 10. Use its deterministic underlying checks
