@@ -21,7 +21,10 @@
           ]
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "expo-router",
+      "expo-splash-screen",
+      "expo-status-bar"
     ],
     "ios": {
       "bundleIdentifier": "me.link.example"
