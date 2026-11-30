@@ -54,7 +54,7 @@ jobs:
           npm run build
       - name: Install the Expo consumer
         working-directory: example-expo
-        run: npm ci --legacy-peer-deps --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Typecheck the Expo consumer
         working-directory: example-expo
         run: npm run typecheck
