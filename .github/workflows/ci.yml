@@ -31,8 +31,8 @@ jobs:
 
   expo-consumer:
     name: Expo consumer (Android build and iOS release E2E)
-    # Expo/RN's current Apple package requires Swift 6.2; macos-15 provides Xcode 26.x.
-    runs-on: macos-15
+    # Expo/RN's current Apple package requires Swift 6.2, available with Xcode 26 on macos-26.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
