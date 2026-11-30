@@ -16,7 +16,7 @@ Deep linking, deferred deep linking, and attribution for React Native and Expo a
 
 - A LinkMe app with iOS bundle ID and Android package name configured
 - API keys (`appId` and `appKey`) from **App Settings > API Keys**
-- React Native 0.72+ for bare apps, or Expo SDK 57 (the bundled example uses RN 0.86)
+- React Native 0.72+ for bare apps, or Expo SDK 58 (the bundled example uses RN 0.88)
 - Node.js 22+ for the SDK development and release tooling
 
 The Expo config plugin is an optional peer dependency. Expo applications
@@ -166,6 +166,10 @@ cd example-expo
 cp .env.example .env  # fill in your keys
 npx expo start
 ```
+
+For SDK development, run `nvm install && nvm use` from the SDK root to select the patched Node 24.22.1 LTS runtime. CI also tests patched Node 22.23.4 and audits the independent SDK lockfile.
+
+As of November 30, 2026, the SDK audit is clean. `npm audit --prefix example-expo` reports 25 moderate findings and no high or critical findings in the Expo/Detox development tool graph. Those development dependencies are not shipped in the SDK; keep the example lockfile current and review upstream fixes before using its tooling with untrusted certificates or JSON traces.
 
 ## License
 
