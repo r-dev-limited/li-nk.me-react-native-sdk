@@ -188,6 +188,8 @@ For SDK development, run `nvm install && nvm use` from the SDK root to select th
 
 As of November 30, 2026, the SDK audit is clean. `npm audit --prefix example-expo` reports 25 moderate findings and no high or critical findings in the Expo/Detox development tool graph. Those development dependencies are not shipped in the SDK; keep the example lockfile current and review upstream fixes before using its tooling with untrusted certificates or JSON traces.
 
+On December 26, 2026 both the SDK and Expo example lockfiles passed `npm audit --package-lock-only`. The example pins the patched `stream-json` 3.9.1 implementation under the `stream-json-runtime` alias. Detox 20.51.4 and bunyamin 1.6.3 still import two legacy Node stream APIs. The private adapter in `example-expo/tools/detox-json` maps just those calls to the patched implementation. It is excluded from the SDK package. The packed Expo check exercises both paths. Remove the adapter and override once both tools support a patched parser directly.
+
 ## License
 
 Apache-2.0

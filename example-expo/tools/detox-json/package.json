@@ -1,0 +1,12 @@
+{
+  "name": "@li-nk.me/detox-json",
+  "version": "1.0.0",
+  "private": true,
+  "exports": {
+    "./jsonl/Parser": "./jsonl.cjs",
+    "./streamers/StreamArray.js": "./array.cjs"
+  },
+  "dependencies": {
+    "stream-json-runtime": "npm:stream-json@3.9.1"
+  }
+}
