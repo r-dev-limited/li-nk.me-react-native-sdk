@@ -41,6 +41,7 @@ npm install @li-nk.me/react-native-sdk
 
 ```typescript
 // app/_layout.tsx
+import { Platform } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Stack } from 'expo-router';
 import {
@@ -92,7 +93,7 @@ export default function RootLayout() {
                         ? initial.path 
                         : `/${initial.path}`;
                     router.replace(targetPath as any);
-                } else {
+                } else if (Platform.OS === 'android') {
                     // Step 4: Check for deferred link
                     const deferred = await claimDeferredIfAvailable();
                     if (deferred?.path) {
@@ -177,17 +178,15 @@ if (payload?.path) {
 Claim a deferred deep link (for first-time installs).
 
 ```typescript
-const payload = await claimDeferredIfAvailable();
+const payload = Platform.OS === 'android' ? await claimDeferredIfAvailable() : null;
 if (payload?.path) {
     router.push(payload.path);
 }
 ```
 
 #### Deferred claim order
-- Android: **Install Referrer** → fingerprint fallback
-- iOS: pasteboard (when enabled in Portal + `expo-clipboard` installed) → fingerprint fallback
-- iOS pasteboard sources are restricted to LinkMe token format (`linkme:cid=...`) or LinkMe hosts (`li-nk.me` / configured `baseUrl` host).
-- Successfully consumed pasteboard CIDs are removed from clipboard.
+- Android uses Play Install Referrer. Continue onboarding when no referral is available.
+- iOS uses Universal Links. Skip automatic deferred claims. Use `claimPastedLink(text)` with a configured app ID and explicitly submitted text. Route through `onLink` once.
 
 ### track(event, properties?)
 Track custom events.

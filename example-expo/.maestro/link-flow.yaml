@@ -9,11 +9,6 @@ appId: me.link.example
       - tapOn: "Open"
 - waitForAnimationToEnd:
     timeout: 5000
-- runFlow:
-    when:
-      visible: "Allow Paste"
-    commands:
-      - tapOn: "Allow Paste"
 # Dismiss Expo Dev Menu if visible (check for unique menu item)
 - runFlow:
     when:
@@ -32,6 +27,21 @@ appId: me.link.example
     id: "home-title"
 - assertVisible:
     id: "latest-payload"
+- assertNotVisible: "Allow Paste"
+- assertVisible:
+    id: "latest-link-id"
+    text: "none"
+- tapOn:
+    id: "invite-input"
+- inputText: "${MAESTRO_INVITE_CODE}"
+- hideKeyboard
+- tapOn:
+    id: "button-open-invite"
+- extendedWaitUntil:
+    visible:
+      id: "latest-link-id"
+      text: "${LINK_ID}"
+    timeout: 10000
 - tapOn:
     id: "button-go-profile"
 - assertVisible:
@@ -48,7 +58,3 @@ appId: me.link.example
     id: "button-settings-back-home"
 - assertVisible:
     id: "home-title"
-# Verify Deferred Link (Check if the displayed Link ID matches the environment variable)
-- assertVisible:
-    id: "latest-link-id"
-    text: "${LINK_ID}"

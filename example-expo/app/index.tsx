@@ -1,7 +1,8 @@
-import { Button, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Button, Platform, TextInput, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
     claimDeferredIfAvailable,
+    claimPastedLink,
     getInitialLink,
     onLink,
     setAdvertisingConsent,
@@ -13,15 +14,9 @@ import { useEffect, useState } from 'react';
 
 export default function Index() {
     const router = useRouter();
-    const params = useLocalSearchParams();
+    const [invite, setInvite] = useState('');
+    const [inviteStatus, setInviteStatus] = useState('');
     const [latest, setLatest] = useState<LinkMePayload | null>(null);
-
-    useEffect(() => {
-        if (params?.linkId) {
-            console.log('[LinkMe Example] Received params via navigation', params);
-            setLatest(params as any);
-        }
-    }, [JSON.stringify(params)]);
 
     useEffect(() => {
         let active = true;
@@ -29,16 +24,16 @@ export default function Index() {
             try {
                 const initial = await getInitialLink();
                 if (active && initial) {
-                    console.log('[LinkMe Example] Initial payload on home screen', initial);
+
                     setLatest(initial);
                 }
-            } catch (error) {
-                console.warn('[LinkMe Example] Failed to read initial link', error);
+            } catch {
+                if (active) setLatest(null);
             }
         })();
 
         const subscription = onLink((payload: LinkMePayload) => {
-            console.log('[LinkMe Example] onLink update on home screen', payload);
+
             setLatest(payload);
         });
 
@@ -57,6 +52,9 @@ export default function Index() {
                 <Text style={styles.status} testID="home-status">
                     Status: Ready
                 </Text>
+                {!process.env.EXPO_PUBLIC_LINKME_APP_ID && (
+                    <Text>Offline demo. Set EXPO_PUBLIC_LINKME_APP_ID to resolve links.</Text>
+                )}
                 <Text style={styles.section}>Latest Link Payload:</Text>
                 <View style={styles.metaRow}>
                     <Text style={styles.metaLabel}>Link ID</Text>
@@ -97,22 +95,24 @@ export default function Index() {
                         testID="button-accept-consent"
                     />
                     <View style={{ width: 12 }} />
-                    <Button
+                    {Platform.OS === 'ios' ? (
+                        <View style={{ flex: 1 }}>
+                            <TextInput testID="invite-input" placeholder="Paste invite here" value={invite} onChangeText={setInvite}
+                                autoCapitalize="none" autoCorrect={false} maxLength={2048} />
+                            <Button testID="button-open-invite" title="Open invite" disabled={!invite.trim()}
+                                onPress={async () => {
+                                    const text = invite;
+                                    setInvite('');
+                                    const result = await claimPastedLink(text);
+                                    setInviteStatus(result ? 'Invite opened' : 'No invite found');
+                                }} />
+                            <Text accessibilityLiveRegion="polite">{inviteStatus}</Text>
+                        </View>
+                    ) : <Button
                         title="Claim Deferred"
-                        onPress={async () => {
-                            console.log('[LinkMe Example] Manual claimDeferred tapped');
-                            const p = await claimDeferredIfAvailable();
-                            if (p) {
-                                console.log('[LinkMe Example] Manual claimDeferred resolved payload', p);
-                                setLatest(p);
-                                if (p.path) {
-                                    const targetPath = p.path.startsWith('/') ? p.path : `/${p.path}`;
-                                    router.push(targetPath as any);
-                                }
-                            }
-                        }}
+                        onPress={() => { void claimDeferredIfAvailable(); }}
                         testID="button-claim-deferred"
-                    />
+                    />}
                 </View>
                 <View style={styles.row}>
                     <Button
