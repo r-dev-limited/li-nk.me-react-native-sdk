@@ -137,36 +137,31 @@ describe('LinkMeClient', () => {
   it.each(['android', 'ios'])('does not write old %s claim telemetry after a routing listener switches app', async platform => {
     (Platform as any).OS = platform;
     (NativeModules as any).LinkMeInstallReferrer = { getInstallReferrer: jest.fn(async () => 'cid=abcdef12') };
-    clipboard.getStringAsync.mockResolvedValue('linkme:cid=abcdef12');
     const fetchImpl = jest.fn(async () => jsonResponse({ cid: 'abcdef12', path: '/old-app' }));
     const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: linking() as any });
     await client.configure({ baseUrl: 'https://li-nk.me', appId: 'app-a' });
     client.onLink(() => { void client.configure({ baseUrl: 'https://li-nk.me', appId: 'app-b' }); });
-    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    await expect(platform === 'ios' ? client.claimPastedLink('linkme:cid=abcdef12') : client.claimDeferredIfAvailable()).resolves.toBeNull();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(clipboard.setStringAsync).not.toHaveBeenCalled();
     client.dispose();
   });
 
-  it('does not clear the clipboard or send old claim telemetry after switching app during a clipboard read', async () => {
-    (Platform as any).OS = 'ios';
-    let clearStarted!: () => void;
-    let release!: (value: string) => void;
-    const started = new Promise<void>(resolve => { clearStarted = resolve; });
-    clipboard.getStringAsync.mockResolvedValueOnce('linkme:cid=abcdef12').mockImplementationOnce(() => {
-      clearStarted();
-      return new Promise(resolve => { release = resolve; });
-    });
-    const fetchImpl = jest.fn(async () => jsonResponse({ cid: 'abcdef12', path: '/old-app' }));
+  it('drops the result of a pasted claim after reconfiguration', async () => {
+    let release!: (value: Response) => void;
+    let signalStarted!: () => void;
+    const started = new Promise<void>(resolve => { signalStarted = resolve; });
+    const fetchImpl = jest.fn(() => new Promise<Response>(resolve => { release = resolve; signalStarted(); }));
     const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: linking() as any });
-    await client.configure({ baseUrl: 'https://li-nk.me', appId: 'app-a' });
-    const old = client.claimDeferredIfAvailable();
+    await client.configure({ appId: 'app-a' });
+    const routed = jest.fn();
+    client.onLink(routed);
+    const old = client.claimPastedLink('linkme:cid=abcdef12');
     await started;
-    await client.configure({ baseUrl: 'https://li-nk.me', appId: 'app-b' });
-    release('linkme:cid=abcdef12');
+    await client.configure({ appId: 'app-b' });
+    release(jsonResponse({ path: '/old' }));
     await expect(old).resolves.toBeNull();
-    expect(clipboard.setStringAsync).not.toHaveBeenCalled();
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(routed).not.toHaveBeenCalled();
     client.dispose();
   });
 
@@ -235,14 +230,16 @@ describe('LinkMeClient', () => {
   });
 
   it('suppresses routing and browser launch for inferred metadata-only responses', async () => {
+    (Platform as any).OS = 'android';
     const l = linking();
+    (NativeModules as any).LinkMeInstallReferrer = { getInstallReferrer: jest.fn(async () => 'cid=abcdef12') };
     const fetchImpl = jest.fn(async () => jsonResponse({ navigationAllowed: false, claimId: 'inferred', utm: { utm_source: 'campaign' }, forceRedirectWeb: true, webFallbackUrl: 'https://must-not-open.example' }));
     const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: l as any });
     await client.configure({ baseUrl: 'https://li-nk.me', appId: 'app' });
     const routed: unknown[] = [];
     client.onLink(payload => routed.push(payload));
     await client.claimDeferredIfAvailable();
-    expect(fetchImpl).toHaveBeenCalledWith(expect.stringContaining('/deferred/claim'), expect.anything());
+    expect(fetchImpl).toHaveBeenCalledWith(expect.stringContaining('/install-referrer'), expect.anything());
     expect(routed).toEqual([]);
     expect(l.opened).toEqual([]);
     fetchImpl.mockImplementationOnce(async () => jsonResponse({ navigationAllowed: 'false', path: '/must-not-route' }));
@@ -333,7 +330,7 @@ describe('LinkMeClient', () => {
     expect((request.headers as any)['x-app-id']).toBeUndefined();
   });
 
-  it('claims Android install referrers and falls back when the module or referrer is unusable', async () => {
+  it('claims Android referrers and stays silent on missing evidence', async () => {
     (NativeModules as any).LinkMeInstallReferrer = {
       getInstallReferrer: jest.fn(async () => 'utm_source=fixture&cid=abcdef12'),
     };
@@ -349,11 +346,13 @@ describe('LinkMeClient', () => {
     expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/install-referrer'))).toBe(true);
 
     (NativeModules as any).LinkMeInstallReferrer.getInstallReferrer.mockResolvedValueOnce('');
-    await expect(client.claimDeferredIfAvailable()).resolves.toMatchObject({ cid: 'fallback12', linkId: 'fingerprint-link' });
-    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/deferred/claim'))).toBe(true);
+    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    delete (NativeModules as any).LinkMeInstallReferrer;
+    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/deferred/claim'))).toBe(false);
   });
 
-  it('continues to fingerprint matching after a stale referrer response and suppresses forced redirects', async () => {
+  it('stops after a stale referrer response and respects explicit forced redirects', async () => {
     (NativeModules as any).LinkMeInstallReferrer = { getInstallReferrer: jest.fn(async () => 'cid=abcdef12') };
     const l = linking();
     const fetchImpl = jest.fn(async (url: string) => {
@@ -363,8 +362,8 @@ describe('LinkMeClient', () => {
     });
     const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: l as any });
     await client.configure({ baseUrl: 'https://li-nk.me' });
-    await expect(client.claimDeferredIfAvailable()).resolves.toMatchObject({ cid: 'fallback12' });
-    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/deferred/claim'))).toBe(true);
+    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/deferred/claim'))).toBe(false);
 
     (NativeModules as any).LinkMeInstallReferrer.getInstallReferrer.mockResolvedValueOnce('cid=abcdef12');
     fetchImpl.mockImplementationOnce(async () => jsonResponse({ forceRedirectWeb: true, webFallbackUrl: 'https://example.test' }));
@@ -372,41 +371,50 @@ describe('LinkMeClient', () => {
     expect(l.opened).toContain('https://example.test');
   });
 
-  it('uses iOS pasteboard tokens, clears consumed CIDs, and falls back for non-LinkMe content', async () => {
+  it('leaves the clipboard untouched and disables legacy iOS inference even when expo-clipboard is installed', async () => {
     (Platform as any).OS = 'ios';
     clipboard.getStringAsync.mockResolvedValue('linkme:cid=abcdef12');
-    const l = linking();
-    const fetchImpl = jest.fn(async (url: string) => {
-      if (url.includes('/deeplink?cid=abcdef12')) return jsonResponse({ linkId: 'paste-link', path: '/paste' });
-      if (url.includes('/app-events')) return jsonResponse(null, 204);
-      return jsonResponse({ cid: 'fingerprint12', path: '/fallback' });
-    });
-    const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: l as any });
-    await client.configure({ baseUrl: 'https://li-nk.me' });
-    await expect(client.claimDeferredIfAvailable()).resolves.toMatchObject({ cid: 'abcdef12', linkId: 'paste-link' });
-    expect(clipboard.setStringAsync).toHaveBeenCalledWith('');
-
-    clipboard.getStringAsync.mockResolvedValue('https://evil.example/?cid=abcdef12');
-    await expect(client.claimDeferredIfAvailable()).resolves.toMatchObject({ cid: 'fingerprint12' });
-    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/deferred/claim'))).toBe(true);
+    const fetchImpl = jest.fn(async () => jsonResponse({ navigationAllowed: false, claimId: 'inferred' }));
+    const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: linking() as any });
+    for (const enablePasteboard of [undefined, false, true]) {
+      await client.configure({ appId: 'app', enablePasteboard });
+      await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    }
+    await client.configure({ allowInferredAttribution: true });
+    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await client.configure({ appId: 'app', allowInferredAttribution: true });
+    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(clipboard.getStringAsync).not.toHaveBeenCalled();
+    expect(clipboard.setStringAsync).not.toHaveBeenCalled();
   });
 
-  it('handles pasteboard URL parsing, clear failures, and optional clipboard APIs', async () => {
+  it('resolves only an explicit LinkMe token or trusted URL and never falls back for a paste', async () => {
     (Platform as any).OS = 'ios';
-    clipboard.getStringAsync.mockResolvedValue('https://li-nk.me/?cid=abcdef12');
-    clipboard.setStringAsync.mockRejectedValueOnce(new Error('denied'));
-    const l = linking();
-    const fetchImpl = jest.fn(async (url: string) => url.includes('/deeplink?cid=abcdef12')
-      ? jsonResponse({ cid: 'abcdef12', path: '/paste' })
-      : jsonResponse(null, 204));
-    const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: l as any });
-    await client.configure({ baseUrl: 'https://li-nk.me' });
-    await expect(client.claimDeferredIfAvailable()).resolves.toMatchObject({ path: '/paste' });
-
-    clipboard.getStringAsync.mockResolvedValue('not a URL');
-    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
-    clipboard.getStringAsync.mockRejectedValueOnce(new Error('pasteboard denied'));
-    await expect(client.claimDeferredIfAvailable()).resolves.toBeNull();
+    const fetchImpl = jest.fn(async (url: string) => jsonResponse({ path: '/paste' }, url.includes('deadbeef') ? 404 : 200));
+    const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: linking() as any });
+    await client.configure({});
+    await expect(client.claimPastedLink('linkme:cid=abcdef12')).resolves.toBeNull();
+    await client.configure({ appId: 'app', baseUrl: 'https://brand.example', allowInferredAttribution: true });
+    const routed = jest.fn();
+    client.onLink(routed);
+    for (const text of ['not a link', 'linkme:cid=bad', 'text linkme:cid=abcdef12',
+      'https://li-nk.me.evil.test/?cid=abcdef12', 'https://me@li-nk.me/?cid=abcdef12',
+      'http://li-nk.me/?cid=abcdef12', 'https://li-nk.me/?cid=abcdef12&cid=abcdef12']) {
+      await expect(client.claimPastedLink(text)).resolves.toBeNull();
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    for (const text of [' linkme:cid=abcdef12 ', 'https://brand.example/?cid=abcdef12&private=discard',
+      'https://links.li-nk.me/?cid=abcdef12']) {
+      await expect(client.claimPastedLink(text)).resolves.toMatchObject({ path: '/paste', cid: 'abcdef12' });
+      expect(fetchImpl).toHaveBeenLastCalledWith('https://brand.example/api/deeplink?cid=abcdef12', expect.anything());
+    }
+    await expect(client.claimPastedLink('linkme:cid=deadbeef')).resolves.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(routed).toHaveBeenCalledTimes(3);
+    expect(clipboard.getStringAsync).not.toHaveBeenCalled();
+    expect(clipboard.setStringAsync).not.toHaveBeenCalled();
   });
 
   it('tracks string and object details, reports transport errors, and resets identity on disposal', async () => {
@@ -439,5 +447,70 @@ describe('LinkMeClient', () => {
     client.dispose();
     l.emit('https://li-nk.me/?cid=abcdef12');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('native install measurement', () => {
+  it('clears the last account invite and abandons unresolved references on logout', async () => {
+    const previous = Platform.OS;
+    (Platform as any).OS = 'ios';
+    const bridge = {
+      redemption: jest.fn(async () => ({ appIdentifier: 'test.app', redemptionId: 'r'.repeat(20) })),
+      attachInstall: jest.fn(async () => true),
+    };
+    NativeModules.LinkMeInstallBridge = bridge;
+    try {
+      const fetchImpl = jest.fn(async () => jsonResponse({ receipt: 'receipt', payload: { path: '/invite' } }));
+      const client = new LinkMeClient({ fetchImpl: fetchImpl as typeof fetch, linking: linking() as any });
+      await client.configure({ appId: 'app', appKey: 'read' });
+      await client.setUserId('one');
+      await expect(client.recoverAccount('a'.repeat(48))).resolves.toMatchObject({ path: '/invite' });
+      await expect(client.getInitialLink()).resolves.toMatchObject({ path: '/invite' });
+      fetchImpl.mockRejectedValueOnce(new Error('response lost'));
+      await expect(client.recoverAccount('b'.repeat(48))).resolves.toBeNull();
+      await client.setUserId(null);
+      await client.setUserId('two');
+      await expect(client.getInitialLink()).resolves.toBeNull();
+      await expect(client.recoverAccount('b'.repeat(48))).resolves.toBeNull();
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(bridge.attachInstall).toHaveBeenCalledTimes(1);
+      client.dispose();
+    } finally {
+      delete NativeModules.LinkMeInstallBridge;
+      (Platform as any).OS = previous;
+    }
+  });
+
+  it('delegates consent and attaches only the receipt after an explicit recovery',async()=>{
+    const previous=Platform.OS;
+    (Platform as any).OS='ios';
+    const bridge={
+      configureInstall:jest.fn(async()=>true),
+      redemption:jest.fn(async()=>({appIdentifier:'test.app',redemptionId:'r'.repeat(20)})),
+      attachInstall:jest.fn(async()=>true),
+    };
+    NativeModules.LinkMeInstallBridge=bridge;
+    try {
+      const fetchImpl=jest.fn(async()=>jsonResponse({receipt:'receipt',payload:{path:'/invite'}}));
+      const client=new LinkMeClient({fetchImpl:fetchImpl as typeof fetch,linking:linking() as any});
+      await client.configure({appId:'app',appKey:'read'});
+      await expect(client.configureInstall({consent:'denied'})).resolves.toBe(true);
+      expect(bridge.configureInstall).toHaveBeenCalledWith(expect.objectContaining({appId:'app',consent:'denied'}));
+      expect(fetchImpl).not.toHaveBeenCalled();
+      const code='linkme:cid='+'a'.repeat(40);
+      await expect(client.claimPastedLink(code)).resolves.toMatchObject({path:'/invite'});
+      await expect(client.claimPastedLink(code)).resolves.toBeNull();
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(bridge.attachInstall).toHaveBeenCalledWith({receipt:'receipt',appId:'app'});
+      expect(fetchImpl).toHaveBeenCalledWith(expect.stringContaining('/install-handoff/v1'),expect.anything());
+      await expect(client.recoverAccount('b'.repeat(48), true)).resolves.toMatchObject({path:'/invite'});
+      expect(fetchImpl).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
+        body: expect.stringContaining('"crossDevice":true'),
+      }));
+      client.dispose();
+    } finally {
+      delete NativeModules.LinkMeInstallBridge;
+      (Platform as any).OS=previous;
+    }
   });
 });

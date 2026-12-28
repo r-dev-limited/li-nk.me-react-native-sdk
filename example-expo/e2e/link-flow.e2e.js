@@ -1,36 +1,8 @@
 const { device, element, by, expect } = require('detox');
 
-async function allowPasteIfNeeded(timeoutMs = 1000) {
-    const deadline = Date.now() + timeoutMs;
-    const labels = ['Allow Paste', 'Allow', 'Paste'];
-
-    while (Date.now() < deadline) {
-        for (const label of labels) {
-            try {
-                await element(by.label(label)).atIndex(0).tap();
-                return;
-            } catch {
-                try {
-                    await element(by.text(label)).atIndex(0).tap();
-                    return;
-                } catch {
-                    // The dialog is optional; continue polling until the short deadline.
-                }
-            }
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-}
-
-async function runWithPasteboardRetries(fn, attempts = 3) {
+async function retry(fn, attempts = 3) {
     let lastError;
-    // We aggressively try to dismiss dialogs before each attempt if needed
     for (let i = 0; i < attempts; i++) {
-        // This call to allowPasteIfNeeded is now redundant with ensureAppReady,
-        // but keeping it for now as it's part of the retry logic for specific actions.
-        // If ensureAppReady is called before every action, this might be removed.
-        // For now, it acts as a quick check before a specific action.
-        await allowPasteIfNeeded(500);
         try {
             return await fn();
         } catch (err) {
@@ -126,34 +98,7 @@ async function ensureAppReady() {
                 // SDK not ready yet
             }
 
-            // 2. Handle System Dialogs (Paste, etc)
-            const settings = ['Allow Paste', 'Allow', 'Paste', 'OK'];
-            let handledSystem = false;
-            for (const label of settings) {
-                try {
-                    // Try exact label
-                    await element(by.label(label)).atIndex(0).tap();
-                    console.log(`[e2e] Tapped "${label}" (label) on system dialog`);
-                    handledSystem = true;
-                    break;
-                } catch (e) {
-                    try {
-                        // Try by text as fallback
-                        await element(by.text(label)).atIndex(0).tap();
-                        console.log(`[e2e] Tapped "${label}" (text) on system dialog`);
-                        handledSystem = true;
-                        break;
-                    } catch (e2) { /* ignore */ }
-                }
-            }
-
-            if (handledSystem) {
-                // Wait a moment for animation
-                await new Promise(r => setTimeout(r, 1000));
-                continue;
-            }
-
-            // 3. Handle Expo Dev Client "Continue" Dialog OR Dev Menu "X"
+            // 2. Handle Expo Dev Client "Continue" Dialog OR Dev Menu "X"
             // We use simple tap here. Since sync is disabled, it won't hang.
             const expoButtons = ['Continue', 'Close', 'X'];
             let handledExpo = false;
@@ -194,7 +139,7 @@ async function expectHomeReady() {
 
     // Final content verification
     if (expectedLinkId) {
-        await runWithPasteboardRetries(() =>
+        await retry(() =>
             expect(element(by.id('latest-link-id'))).toHaveText(expectedLinkId),
         );
     }
@@ -211,11 +156,16 @@ describe('LinkMe Expo example', () => {
             // is still completing Apple data migration, simctl can block for the
             // full hook timeout even though the app is not installed yet.
             newInstance: false,
-            permissions: { userTracking: 'YES', clipboard: 'YES' },
         });
         // We do NOT disable synchronization globally because we want to wait for React to be idle.
         // However, animations or timers in Expo might occasionally require it.
         // await device.disableSynchronization();
+        await ensureAppReady();
+        await expect(element(by.id('latest-link-id'))).toHaveText('none');
+        if (process.env.LINKME_TEST_INVITE) {
+            await element(by.id('invite-input')).replaceText(process.env.LINKME_TEST_INVITE);
+            await element(by.id('button-open-invite')).tap();
+        }
         await expectHomeReady();
     });
 
@@ -226,29 +176,29 @@ describe('LinkMe Expo example', () => {
     });
 
     it('renders the home screen payload summary', async () => {
-        await runWithPasteboardRetries(() => expect(element(by.id('home-title'))).toBeVisible());
-        await runWithPasteboardRetries(() => expect(element(by.id('latest-payload'))).toBeVisible());
+        await retry(() => expect(element(by.id('home-title'))).toBeVisible());
+        await retry(() => expect(element(by.id('latest-payload'))).toBeVisible());
     });
 
     it('navigates to the profile screen and back', async () => {
-        await runWithPasteboardRetries(() => element(by.id('button-go-profile')).tap());
-        await runWithPasteboardRetries(() => expect(element(by.id('profile-title'))).toBeVisible());
-        await runWithPasteboardRetries(() => element(by.id('button-profile-back-home')).tap());
-        await runWithPasteboardRetries(() => expect(element(by.id('home-title'))).toBeVisible());
+        await retry(() => element(by.id('button-go-profile')).tap());
+        await retry(() => expect(element(by.id('profile-title'))).toBeVisible());
+        await retry(() => element(by.id('button-profile-back-home')).tap());
+        await retry(() => expect(element(by.id('home-title'))).toBeVisible());
         if (expectedLinkId) {
-            await runWithPasteboardRetries(() =>
+            await retry(() =>
                 expect(element(by.id('latest-link-id'))).toHaveText(expectedLinkId),
             );
         }
     });
 
     it('navigates to the settings screen and back', async () => {
-        await runWithPasteboardRetries(() => element(by.id('button-go-settings')).tap());
-        await runWithPasteboardRetries(() => expect(element(by.id('settings-title'))).toBeVisible());
-        await runWithPasteboardRetries(() => element(by.id('button-settings-back-home')).tap());
-        await runWithPasteboardRetries(() => expect(element(by.id('home-title'))).toBeVisible());
+        await retry(() => element(by.id('button-go-settings')).tap());
+        await retry(() => expect(element(by.id('settings-title'))).toBeVisible());
+        await retry(() => element(by.id('button-settings-back-home')).tap());
+        await retry(() => expect(element(by.id('home-title'))).toBeVisible());
         if (expectedLinkId) {
-            await runWithPasteboardRetries(() =>
+            await retry(() =>
                 expect(element(by.id('latest-link-id'))).toHaveText(expectedLinkId),
             );
         }

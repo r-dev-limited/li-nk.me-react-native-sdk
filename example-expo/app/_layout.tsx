@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Stack } from 'expo-router';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import {
     configure,
     getInitialLink,
     onLink,
     claimDeferredIfAvailable,
-    track,
     LinkMePayload,
 } from '@li-nk.me/react-native-sdk';
 import { usePathname, useRouter } from 'expo-router';
@@ -14,117 +13,58 @@ import { usePathname, useRouter } from 'expo-router';
 export default function RootLayout() {
     const router = useRouter();
     const pathname = usePathname();
-    const unsubRef = useRef<{ remove: () => void } | null>(null);
-    const initializedRef = useRef(false);
+    const currentPath = useRef(pathname);
+    currentPath.current = pathname;
     const [isReady, setIsReady] = useState(false);
+    const [setupError, setSetupError] = useState('');
 
     useEffect(() => {
-        // Prevent double initialization in React strict mode
-        if (initializedRef.current) return;
-        initializedRef.current = true;
-
-        const baseUrl = process.env.EXPO_PUBLIC_LINKME_BASE_URL || 'https://e0qcsxfc.li-nk.me';
-        const appId = process.env.EXPO_PUBLIC_LINKME_APP_ID || 'e0qcsxfc';
-        const appKey = process.env.EXPO_PUBLIC_LINKME_APP_KEY || 'ak_nMqCl4QwFSVvjC5VrrAvTH0ziWH06WLhua6EtCvFO6o';
-        const debug = String(process.env.EXPO_PUBLIC_LINKME_DEBUG || 'true').toLowerCase() !== 'false';
-
-        console.log('[LinkMe Example] Initializing LinkMe SDK', {
-            baseUrl,
-            appId,
-            hasKey: Boolean(appKey),
-            debug,
-            includeAdvertisingId: false,
-        });
+        let active = true;
+        let subscription: { remove: () => void } | undefined;
+        const appId = process.env.EXPO_PUBLIC_LINKME_APP_ID;
+        if (!appId) {
+            // Keep the navigation demo usable without contacting a live app.
+            setIsReady(true);
+            return;
+        }
 
         (async () => {
             try {
-                // Step 1: Configure the SDK
                 await configure({
-                    baseUrl,
+                    baseUrl: process.env.EXPO_PUBLIC_LINKME_BASE_URL || 'https://li-nk.me',
                     appId,
-                    appKey,
-                    sendDeviceInfo: true,
-                    includeVendorId: true,
+                    appKey: process.env.EXPO_PUBLIC_LINKME_APP_KEY,
+                    sendDeviceInfo: false,
+                    includeVendorId: false,
                     includeAdvertisingId: false,
-                    debug,
+                    debug: false,
                 });
-
-                console.log('[LinkMe Example] SDK configured');
-
-                // Step 2: Add listener for payloads
-                unsubRef.current = onLink((payload: LinkMePayload) => {
-                    console.log('[LinkMe Example] Received payload:', payload);
-
-                    // Example: Map to Firebase Analytics
-                    /*
-                    if (payload.utm) {
-                        analytics().logEvent('campaign_details', {
-                            source: payload.utm.source,
-                            medium: payload.utm.medium,
-                            campaign: payload.utm.campaign,
-                            term: payload.utm.term,
-                            content: payload.utm.content,
-                        });
-                    }
-                    */
-
-                    if (payload.path) {
-                        const targetPath = payload.path.startsWith('/') ? payload.path : `/${payload.path}`;
-                        console.log('[LinkMe Example] Navigating to:', targetPath);
-                        // Replacing the current route with itself remounts this
-                        // layout while the dev client reconnects, which repeats
-                        // initialization indefinitely and hides the ready view.
-                        if (targetPath !== pathname) {
-                            router.replace(targetPath as any);
-                        }
+                if (!active) return;
+                // The SDK delivers initial and deferred results to the same listener.
+                subscription = onLink((payload: LinkMePayload) => {
+                    if (!active || !payload.path || payload.navigationAllowed === false) return;
+                    const path = payload.path.startsWith('/') ? payload.path : '/' + payload.path;
+                    if ((path === '/' || path === '/profile' || path === '/settings') && path !== currentPath.current) {
+                        router.replace(path);
                     }
                 });
-
-                console.log('[LinkMe Example] Listener registered');
-
-                // Step 3: Get initial link
                 const initial = await getInitialLink();
-                console.log('[LinkMe Example] Initial link:', initial);
-
-                if (initial?.path) {
-                    const targetPath = initial.path.startsWith('/') ? initial.path : `/${initial.path}`;
-                    console.log('[LinkMe Example] Navigating to initial path:', targetPath);
-                    if (targetPath !== pathname) {
-                        router.replace(targetPath as any);
-                    }
-                } else {
-                    // Step 4: If no initial link, check for deferred link
-                    console.log('[LinkMe Example] No initial link, checking deferred');
-                    console.log('[LinkMe Example] Invoking claimDeferredIfAvailable');
-                    const deferred = await claimDeferredIfAvailable();
-                    console.log('[LinkMe Example] Deferred link:', deferred);
-
-                    if (deferred?.path) {
-                        const targetPath = deferred.path.startsWith('/') ? deferred.path : `/${deferred.path}`;
-                        console.log('[LinkMe Example] Navigating to deferred path:', targetPath);
-                        if (targetPath !== pathname) {
-                            router.replace({ pathname: targetPath as any, params: deferred as any });
-                        }
-                    }
+                if (active && !initial && Platform.OS === 'android') {
+                    await claimDeferredIfAvailable();
                 }
-
-                // Step 5: Track app open
-                await track('open');
-                console.log('[LinkMe Example] Initialization complete');
-            } catch (error) {
-                console.error('[LinkMe Example] Initialization error:', error);
-            } finally {
-                setIsReady(true);
-                console.log('[LinkMe Example] Ready flag set');
+                if (active) setIsReady(true);
+            } catch {
+                if (active) setSetupError('Could not configure LinkMe. Check the example settings.');
             }
         })();
 
         return () => {
-            console.log('[LinkMe Example] Cleanup');
-            unsubRef.current?.remove();
+            active = false;
+            subscription?.remove();
         };
-    }, []);
+    }, [router]);
 
+    if (setupError) return <Text>{setupError}</Text>;
     if (!isReady) {
         return null;
     }

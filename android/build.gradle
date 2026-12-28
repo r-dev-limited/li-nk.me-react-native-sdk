@@ -12,7 +12,7 @@ android {
   compileSdkVersion safeExtGet('compileSdkVersion', 36)
 
   defaultConfig {
-    minSdkVersion safeExtGet('minSdkVersion', 21)
+    minSdkVersion safeExtGet("minSdkVersion", 23)
     targetSdkVersion safeExtGet('targetSdkVersion', 36)
   }
 
@@ -26,5 +26,6 @@ android {
 
 dependencies {
   implementation "com.facebook.react:react-android"
+  implementation "com.github.r-dev-limited:li-nk.me-android-sdk:0.3.0"
   implementation "com.android.installreferrer:installreferrer:2.2"
 }

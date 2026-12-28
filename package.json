@@ -1,6 +1,6 @@
 {
   "name": "@li-nk.me/react-native-sdk",
-  "version": "0.2.16",
+  "version": "0.3.0",
   "description": "React Native SDK for LinkMe deep and deferred links.",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -11,6 +11,8 @@
     "lib",
     "plugin",
     "android",
+    "ios",
+    "LinkMeInstallBridge.podspec",
     "!android/**/build/**",
     "!android/**/.cxx/**",
     "react-native.config.js",
@@ -39,7 +41,6 @@
   },
   "peerDependencies": {
     "@expo/config-plugins": ">=57.0.0",
-    "expo-clipboard": ">=6.0.0",
     "react": ">=18",
     "react-native": ">=0.72.0"
   },
@@ -51,9 +52,6 @@
       "optional": true
     },
     "react-native": {
-      "optional": true
-    },
-    "expo-clipboard": {
       "optional": true
     }
   },

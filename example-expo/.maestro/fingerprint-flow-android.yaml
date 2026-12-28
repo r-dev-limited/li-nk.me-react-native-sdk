@@ -9,22 +9,6 @@ appId: me.link.example
       - tapOn: "Open"
 - waitForAnimationToEnd:
     timeout: 5000
-- runFlow:
-    when:
-      visible: "Don’t Allow Paste"
-    commands:
-      - tapOn: "Don’t Allow Paste"
-- runFlow:
-    when:
-      visible: "Don't Allow Paste"
-    commands:
-      - tapOn: "Don't Allow Paste"
-# Fallback if text differs slightly (e.g. "Don't Allow")
-- runFlow:
-    when:
-      visible: "Don’t Allow"
-    commands:
-      - tapOn: "Don’t Allow"
 # Dismiss Expo Dev Menu if visible
 - runFlow:
     when:
@@ -42,7 +26,6 @@ appId: me.link.example
 - assertVisible:
     id: "home-title"
 # Verify Deferred Link (Check if the displayed Link ID matches the environment variable)
-# This confirms Fingerprinting worked because Pasteboard was denied
 - assertVisible:
     id: "latest-link-id"
     text: "${LINK_ID}"

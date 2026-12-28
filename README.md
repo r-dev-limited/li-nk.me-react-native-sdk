@@ -41,8 +41,6 @@ explicitly only when using the plugin with a custom Expo toolchain.
 ```bash
 npm install @li-nk.me/react-native-sdk
 
-# Recommended for iOS pasteboard-based deferred linking
-npx expo install expo-clipboard
 ```
 
 ### 3. Configure deep linking (Expo)
@@ -71,7 +69,9 @@ The Expo config plugin automatically sets up Associated Domains (iOS) and App Li
 
 ### Native dependency management
 
-The React Native SDK is distributed through npm and has no LinkMe iOS podspec or standalone Swift package. Its bundled Expo example still uses the Expo-generated CocoaPods project to link upstream React Native and Expo modules; that pod graph does not install a LinkMe iOS SDK.
+LinkMeInstallBridge autolinks through CocoaPods. React Native's `spm_dependency` helper resolves LinkMeKit 0.4.0 through Swift Package Manager. On older hosts without the helper, link the LinkMeKit product from `https://github.com/r-dev-limited/li-nk.me-ios-sdk.git` at exactly 0.4.0 in the app target. Run pod install and rebuild the native app. Expo Go cannot load custom native bridges.
+
+Android requires API 23+ and JitPack in your project's Gradle repositories. The bridge pins `com.github.r-dev-limited:li-nk.me-android-sdk:0.3.0`.
 
 ### 4. Initialize and handle links
 
@@ -126,14 +126,11 @@ Call `useLinkMe()` from `app/_layout.tsx` (Expo Router) or inside your root navi
 
 ## Deferred deep linking
 
-| Platform | Primary | Fallback |
-| --- | --- | --- |
-| iOS | Pasteboard (`cid` token via `expo-clipboard`) | Fingerprint (`/api/deferred/claim`) |
-| Android | Play Install Referrer (`/api/install-referrer`) | Fingerprint (`/api/deferred/claim`) |
+On iOS, open Universal Links normally. Offer a system paste button or text field for invite recovery. Pass only text the user explicitly submits to `claimPastedLink(text)`. The SDK does not read the clipboard on launch. Use `recoverAccount` only with a verified server-issued reference.
 
-- Enable **Pasteboard for Deferred Links** in App Settings for deterministic iOS attribution
-- iOS pasteboard claims only match `linkme:cid=...` tokens or URLs on your configured host
-- Consumed clipboard tokens are cleared after successful claim
+On Android, `claimDeferredIfAvailable()` checks the Play Install Referrer. Deliver the resulting route once. If there is no eligible claim, continue normal onboarding.
+
+Use `configureInstall` with the host app's consent state for optional first-open measurement. Grant ingestion with a scoped key. Keep management keys on your server. Check for a false return when the native bridge is unavailable.
 
 When a resolved payload has `forceRedirectWeb: true` and a non-empty `webFallbackUrl`, the SDK opens the browser and suppresses `onLink` delivery. `getInitialLink()` and deferred claims return `null` after that handoff.
 
@@ -194,7 +191,7 @@ On December 26, 2026 both the SDK and Expo example lockfiles passed `npm audit -
 
 Apache-2.0
 
-## Claim metadata (unreleased)
+## Claim metadata
 
 Updated Edge claims can include `claimId`, `claimMethod`, `matchConfidence`,
 `attributionStatus`, `contractVersion`, and `claimPolicyVersion`. These optional
@@ -203,9 +200,7 @@ heuristic attribution, not a verified install or authenticated identity.
 Replaying a CID returns its saved outcome; `duplicate` is a deprecated legacy
 projection and must not suppress a new link navigation based on shared IP/UA.
 
-Supply your app ID for deferred matching. New apps have fingerprint fallback
-disabled; enable inferred attribution explicitly in app settings if appropriate.
-Enabled matching requires a unique exact IP/UA candidate within 30 minutes.
+Supply your app ID for deferred matching. Inferred matching is disabled by default.
 Explicit CID and Play referrer claims use the deterministic 72-hour token window,
 subject to link expiry and current app/link/domain policy.
 
@@ -219,7 +214,7 @@ An independently supplied valid CID/referrer can still authorize navigation with
 `navigationAllowed: true`; it retains the original claim receipt and attribution
 classification rather than generating another claim.
 
-## Tracking credentials and acceptance (unreleased Edge)
+## Tracking credentials and acceptance (requires updated Edge)
 
 Configure an app ID and a key with `can_ingest` for client telemetry. In Portal,
 select **Client analytics and link reading**; it cannot manage links, settings,
@@ -240,7 +235,7 @@ on retry; a successful receipt is 202, changed content is 409. The route require
 `can_ingest`, bounds the body to 32 KiB, and rate-limits by app. Claim events are
 server-owned. This SDK has not yet adopted the versioned sender/queue contract.
 
-## Request deadlines and cancellation (unreleased)
+## Request deadlines and cancellation
 
 `requestTimeoutMs` defaults to 15000 and covers the complete HTTP fetch and
 response-body operation. Set a positive integer up to 2147483647 milliseconds;
@@ -259,5 +254,5 @@ change inside one listener stops delivery of that result to later listeners.
 Web link methods return `null` on transport failure; React Native `handleUrl`
 returns `false` and deferred methods return no link. Tracking keeps its existing
 best-effort `void` result. These changes cover HTTP operations. Native URL,
-clipboard and Install Referrer discovery waits and the complete cross-platform
+Install Referrer discovery waits and the complete cross-platform
 lifecycle matrix still require separate qualification.

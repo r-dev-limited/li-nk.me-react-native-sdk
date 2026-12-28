@@ -2,6 +2,11 @@
 
 All notable changes to the LinkMe React Native SDK.
 
+## 0.3.0 - 2026-12-28
+
+- iOS no longer reads or clears the clipboard on launch. Offer an explicit invite action or verified account recovery. Android retains Play Install Referrer support.
+- Integrate LinkMeKit 0.4.0 and LinkMe Android 0.3.0. First-open measurement requires compatible Edge support and an explicit consent state.
+
 ## 0.2.16 - 2026-11-30
 
 - Bound HTTP fetch/body operations to a configurable 15-second default and expose `cancelPendingRequests()`. Reconfigure, dispose and identity changes cancel pending work; late responses and reentrant lifecycle changes cannot deliver stale routes.

@@ -1,0 +1,15 @@
+{
+  "originHash" : "72282b33c8c13ffd16026c0ede0c00a08fccfc238c7694121265a2de7eb9c06a",
+  "pins" : [
+    {
+      "identity" : "li-nk.me-ios-sdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/r-dev-limited/li-nk.me-ios-sdk.git",
+      "state" : {
+        "revision" : "691c651bc35cf6727cdb37b9d619699ac7ec094b",
+        "version" : "0.4.0"
+      }
+    }
+  ],
+  "version" : 3
+}

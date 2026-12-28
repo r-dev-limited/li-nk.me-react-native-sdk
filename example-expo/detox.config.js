@@ -3,13 +3,13 @@ const path = require('node:path');
 function resolveDeviceConfig() {
     const deviceName = process.env.IOS_DEVICE || process.env.DEVICE_ID;
     if (!deviceName) {
-        // macos-26 hosted runners ship iPhone 17 Pro on iOS 26.x.
-        return { type: 'iPhone 17 Pro' };
+        // CI provides the UDID of the iOS 27.2 device.
+        return { type: 'iPhone 17 Pro', os: 'iOS 27.2' };
     }
     if (deviceName.includes('-')) {
         return { id: deviceName };
     }
-    return { type: deviceName };
+    return { type: deviceName, os: 'iOS 27.2' };
 }
 
 const iosReleaseBinary = path.join(

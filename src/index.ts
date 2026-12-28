@@ -2,19 +2,6 @@ import { RequestScope, normalizeRequestTimeout } from './requestScope';
 import { Linking, Platform } from 'react-native';
 import { NativeModules } from 'react-native';
 
-// Optional expo-clipboard for pasteboard support on iOS
-let Clipboard: {
-    getStringAsync?: () => Promise<string>;
-    setStringAsync?: (text: string) => Promise<void>;
-    setString?: (text: string) => void;
-} | null = null;
-try {
-    // Dynamic import to make expo-clipboard optional
-    Clipboard = require('expo-clipboard');
-} catch {
-    // expo-clipboard not installed - pasteboard will be skipped
-}
-
 export type LinkMePayload = {
     cid?: string;
     linkId?: string;
@@ -37,6 +24,14 @@ export type LinkMePayload = {
     webFallbackUrl?: string;
 };
 
+export type InstallOptions = {
+    consent: 'granted' | 'denied' | 'unknown';
+    lifecycle?: 'fresh' | 'unknown' | 'returning' | 'restore' | 'reset' | 'reinstall';
+    basis?: 'host' | 'marker';
+    ingestionKey?: string;
+    environmentId?: string;
+};
+
 export type LinkMeConfig = {
     /** Deadline for the complete fetch/body operation. Defaults to 15000 ms. */
     requestTimeoutMs?: number;
@@ -44,12 +39,10 @@ export type LinkMeConfig = {
     appId?: string;
     appKey?: string;
     debug?: boolean;
-    /**
-     * @deprecated Pasteboard is now controlled from the Portal (App Settings → iOS).
-     * The SDK automatically checks pasteboard on iOS if expo-clipboard is installed.
-     * This parameter is ignored.
-     */
+    /** @deprecated Ignored. Pass user-selected text to claimPastedLink instead. */
     enablePasteboard?: boolean;
+    /** @deprecated Ignored. A missed handoff never starts device matching. */
+    allowInferredAttribution?: boolean;
     sendDeviceInfo?: boolean;
     includeVendorId?: boolean;
     includeAdvertisingId?: boolean;
@@ -64,11 +57,6 @@ type NormalizedConfig = LinkMeConfig & {
 type BufferedResponse = Pick<Response, 'ok' | 'status' | 'json' | 'text'>;
 
 type Listener = (payload: LinkMePayload) => void;
-
-type DeferredClaimResult = {
-    handled: boolean;
-    payload: LinkMePayload | null;
-};
 
 type LinkingLike = typeof Linking;
 
@@ -139,6 +127,9 @@ class LinkMeController {
         this.cancelPendingRequests();
         const generation = this.generation;
         const hadConfig = this.config !== undefined;
+        if (this.userId !== undefined || this.config?.appId !== normalized.appId || this.config?.baseUrl !== normalized.baseUrl) {
+            this.clearAccountRecovery();
+        }
         if (hadConfig) {
             this.pendingUrls.length = 0;
         }
@@ -200,81 +191,21 @@ class LinkMeController {
             this.logDebug('deferred.skip_no_config');
             return null;
         }
-        this.logDebug('deferred.claim.start', { platform: Platform.OS });
+        if (Platform.OS !== 'android') return null;
 
-        // 0. Android: deterministic claim via Play Install Referrer (if available)
-        if (Platform.OS === 'android') {
-            const referrerResult = await this.tryClaimFromInstallReferrer(cfg, generation);
-            if (!this.isCurrent(generation, cfg)) return null;
-            if (referrerResult.handled) {
-                this.logDebug('deferred.install_referrer.payload');
-                return referrerResult.payload;
-            }
-            this.logDebug('deferred.install_referrer.no_match');
-        }
-
-        // 1. On iOS, try to read CID from pasteboard first (if expo-clipboard is available)
-        if (Platform.OS === 'ios' && Clipboard?.getStringAsync) {
-            this.logDebug('deferred.pasteboard.check');
-            const pasteboardResult = await this.tryClaimFromPasteboard(cfg, generation);
-            if (!this.isCurrent(generation, cfg)) return null;
-            if (pasteboardResult.handled) {
-                this.logDebug('deferred.pasteboard.payload');
-                return pasteboardResult.payload;
-            }
-            this.logDebug('deferred.pasteboard.no_match');
-        }
-
-        // 2. Fallback to probabilistic fingerprint matching
-        try {
-            const body: Record<string, any> = {
-                platform: Platform.OS,
-            };
-            const device = cfg.sendDeviceInfo === false ? undefined : this.buildDevicePayload();
-            if (device) {
-                body.device = device;
-            }
-            this.logDebug('deferred.fingerprint.request');
-            const res = await this.request(cfg, `${cfg.apiBaseUrl}/deferred/claim`, {
-                method: 'POST',
-                headers: this.buildHeaders(true),
-                body: JSON.stringify(body),
-            });
-            if (!this.isCurrent(generation, cfg)) return null;
-            if (!res.ok) {
-                this.logDebug('deferred.fingerprint.http_error', { status: res.status });
-                return null;
-            }
-            const payload = await this.parsePayload(res);
-            if (payload) {
-                this.logDebug('deferred.fingerprint.payload', { linkId: payload.linkId, duplicate: (payload as any)?.duplicate });
-                const handled = await this.maybeHandleForcedWebRedirect(payload, generation);
-                if (handled || !this.isCurrent(generation, cfg)) return null;
-                this.emit(payload, generation);
-            } else {
-                this.logDebug('deferred.fingerprint.no_match');
-            }
-            return this.isCurrent(generation, cfg) ? payload : null;
-        } catch (err) {
-            this.logDebug('deferred.fingerprint.error', { message: err instanceof Error ? err.message : String(err) });
-            return null;
-        }
-    }
-
-    private async tryClaimFromInstallReferrer(cfg: NormalizedConfig, generation: number): Promise<DeferredClaimResult> {
         try {
             const mod: any = (NativeModules as any)?.LinkMeInstallReferrer;
             const getReferrer = mod?.getInstallReferrer;
             if (typeof getReferrer !== 'function') {
                 this.logDebug('install_referrer.skip_module');
-                return { handled: false, payload: null };
+                return null;
             }
             this.logDebug('install_referrer.read');
             const referrer = String((await getReferrer()) || '').trim();
-            if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
+            if (!this.isCurrent(generation, cfg)) return null;
             if (!referrer) {
                 this.logDebug('install_referrer.empty');
-                return { handled: false, payload: null };
+                return null;
             }
 
             this.logDebug('install_referrer.request');
@@ -283,142 +214,130 @@ class LinkMeController {
                 headers: this.buildHeaders(true),
                 body: JSON.stringify({ referrer }),
             });
-            if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
+            if (!this.isCurrent(generation, cfg)) return null;
             if (!res.ok) {
                 this.logDebug('install_referrer.http_error', { status: res.status });
-                return { handled: false, payload: null };
+                return null;
             }
             const payload = await this.parsePayload(res);
             if (payload) {
                 const handled = await this.maybeHandleForcedWebRedirect(payload, generation);
-                if (handled || !this.isCurrent(generation, cfg)) return { handled: true, payload: null };
+                if (handled || !this.isCurrent(generation, cfg)) return null;
                 this.emit(payload, generation);
-                if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
+                if (!this.isCurrent(generation, cfg)) return null;
                 void this.track('claim', { claim_type: 'install_referrer' });
-                return { handled: true, payload };
+                return payload;
             }
-            return { handled: false, payload: null };
+            return null;
         } catch (err) {
             this.logDebug('install_referrer.error', { message: err instanceof Error ? err.message : String(err) });
-            return { handled: false, payload: null };
-        }
-    }
-
-    private async tryClaimFromPasteboard(cfg: NormalizedConfig, generation: number): Promise<DeferredClaimResult> {
-        try {
-            if (!Clipboard?.getStringAsync) {
-                this.logDebug('pasteboard.skip_module');
-                return { handled: false, payload: null };
-            }
-            this.logDebug('pasteboard.read');
-            const pasteStr = await Clipboard.getStringAsync();
-            if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
-            if (!pasteStr) {
-                this.logDebug('pasteboard.empty');
-                return { handled: false, payload: null };
-            }
-            // Check if the clipboard contains a li-nk.me URL with a cid parameter
-            const cid = this.extractCidFromString(pasteStr, cfg);
-            if (!cid) {
-                this.logDebug('pasteboard.no_cid', { hasClipboard: true });
-                return { handled: false, payload: null };
-            }
-            this.logDebug('pasteboard.cid_found');
-            // Resolve the CID to get the payload
-            const payload = await this.resolveCidWithConfig(cfg, cid);
-            if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
-            if (payload) {
-                const handled = await this.maybeHandleForcedWebRedirect(payload, generation);
-                if (handled || !this.isCurrent(generation, cfg)) return { handled: true, payload: null };
-                this.emit(payload, generation);
-                if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
-                await this.clearPasteboardCidIfPresent(cid, cfg, generation);
-                if (!this.isCurrent(generation, cfg)) return { handled: true, payload: null };
-                // Track pasteboard claim
-                this.logDebug('pasteboard.payload', { linkId: payload.linkId });
-                void this.track('claim', { claim_type: 'pasteboard' });
-                return { handled: true, payload };
-            } else {
-                this.logDebug('pasteboard.resolve_empty');
-            }
-            return { handled: false, payload: null };
-        } catch (err) {
-            this.logDebug('pasteboard.error', { message: err instanceof Error ? err.message : String(err) });
-            return { handled: false, payload: null };
-        }
-    }
-
-    private extractCidFromString(str: string, cfg: NormalizedConfig): string | null {
-        const cleaned = String(str || '').trim();
-        if (!cleaned) {
             return null;
         }
-
-        // Preferred: explicit LinkMe clipboard token format.
-        // Example: "linkme:cid=6c9068d2c8ef8fdc"
-        const tokenMatch = cleaned.match(/(?:^|\s)linkme:cid=([a-fA-F0-9]{8,64})(?:\s|$)/);
-        if (tokenMatch?.[1]) {
-            this.logDebug('pasteboard.token_cid_present');
-            return tokenMatch[1];
-        }
-
-        // Typical: URL containing ?cid=... (host may be a branded domain / CNAME).
-        // If the clipboard contains extra text, try to find the first URL-like token.
-        const urlLike = cleaned.match(/https?:\/\/\S+/)?.[0] ?? cleaned;
-        try {
-            const url = new URL(urlLike);
-            const cid = url.searchParams.get('cid');
-            if (cid && /^[a-fA-F0-9]{8,64}$/.test(cid)) {
-                if (!this.isLikelyLinkMeHost(url.host, cfg)) {
-                    this.logDebug('pasteboard.url_non_linkme_host', { host: url.host });
-                    return null;
-                }
-                this.logDebug('pasteboard.url_cid_present', { host: url.host });
-                return cid;
-            }
-            this.logDebug('pasteboard.url_no_cid', { host: url.host });
-        } catch (err) {
-            this.logDebug('pasteboard.url_parse_error', { message: err instanceof Error ? err.message : String(err) });
-        }
-
-        return null;
     }
 
-    private isLikelyLinkMeHost(host: string, cfg: NormalizedConfig): boolean {
-        const normalized = String(host || '').toLowerCase();
-        if (!normalized) {
-            return false;
+    private readonly recovered = new Set<string>();
+    private readonly pendingRecovery = new Set<string>();
+    private readonly pendingAccounts = new Set<string>();
+    private lastWasAccount = false;
+
+    private clearAccountRecovery(): void {
+        if (this.lastWasAccount) this.lastPayload = null;
+        this.lastWasAccount = false;
+        for (const key of this.pendingAccounts) {
+            this.redemptionIds.delete(key);
+            this.recovered.add(key);
         }
-        if (normalized === 'li-nk.me' || normalized.endsWith('.li-nk.me')) {
-            return true;
-        }
+        this.pendingAccounts.clear();
+    }
+
+    private readonly redemptionIds = new Map<string,string>();
+
+    async configureInstall(options: InstallOptions): Promise<boolean> {
+        const cfg = this.config;
+        if (!cfg?.appId) return false;
+        const bridge = Platform.OS === 'ios' ? NativeModules.LinkMeInstallBridge : NativeModules.LinkMeInstallReferrer;
+        return !!(await bridge?.configureInstall?.({ ...options, appId: cfg.appId, baseUrl: cfg.baseUrl, appKey: cfg.appKey }));
+    }
+
+    async recoverAccount(reference: string, crossDevice = false): Promise<LinkMePayload | null> {
+        const cfg = this.config;
+        if (!cfg || !/^[a-f0-9]{48}$/.test(reference)) return null;
+        const generation = this.generation;
+        const value = await this.recover(cfg, 'account', reference, crossDevice);
+        if (!value || !this.isCurrent(generation, cfg)) return null;
+        this.emit(value, generation, true);
+        return this.isCurrent(generation, cfg) ? value : null;
+    }
+
+    private async recover(cfg: NormalizedConfig, method: string, reference: string, crossDevice = false): Promise<LinkMePayload | null> {
+        const bridge = NativeModules.LinkMeInstallBridge;
+        const generation = this.generation;
+        if (!bridge?.redemption || !cfg.appId || Platform.OS !== 'ios' || !cfg.baseUrl.startsWith('https://')) return null;
+        const key = [cfg.appId, reference].join('/');
+        if (this.recovered.has(key) || this.pendingRecovery.has(key)) return null;
+        this.pendingRecovery.add(key);
+        if (method === 'account') this.pendingAccounts.add(key);
         try {
-            const configuredHost = new URL(cfg.baseUrl).host.toLowerCase();
-            return normalized === configuredHost;
+            const { appIdentifier, redemptionId } = await bridge.redemption();
+            if (!this.isCurrent(generation, cfg)) return null;
+            if (!this.redemptionIds.has(key)) this.redemptionIds.set(key, redemptionId);
+            const res = await this.request(cfg, cfg.apiBaseUrl + '/install-handoff/v1', {
+                method: 'POST', headers: this.buildHeaders(true),
+                body: JSON.stringify({
+                    method, reference, appIdentifier, redemptionId: this.redemptionIds.get(key),
+                    ...(method === 'account' && crossDevice === true ? { crossDevice: true } : {}),
+                }),
+            });
+            if (!res.ok || !this.isCurrent(generation, cfg)) return null;
+            const answer = await res.json();
+            if (typeof answer?.receipt !== 'string') return null;
+            const payload = await this.parsePayload({ ok: true, status: 200, json: async () => answer.payload, text: async () => '' });
+            if (!payload || payload.navigationAllowed === false || !this.isCurrent(generation, cfg)) return null;
+            this.pendingAccounts.delete(key);
+            this.recovered.add(key);
+            this.redemptionIds.delete(key);
+            void Promise.resolve().then(() => {
+                if (this.isCurrent(generation, cfg)) return bridge.attachInstall({ receipt: answer.receipt, appId: cfg.appId });
+            }).catch(() => {});
+            return payload;
         } catch {
-            return false;
+            return null;
+        } finally {
+            this.pendingRecovery.delete(key);
         }
     }
 
-    private async clearPasteboardCidIfPresent(cid: string, cfg: NormalizedConfig, generation: number): Promise<void> {
-        if (!cid || !Clipboard?.getStringAsync) {
-            return;
-        }
+    /** Accept text from a system paste control or user-submitted input only. */
+    async claimPastedLink(text: string): Promise<LinkMePayload | null> {
+        const cfg = this.config;
+        const generation = this.generation;
+        if (!cfg?.appId?.trim() || !this.isCurrent(generation, cfg)) return null;
+        const cid = this.pastedCid(text, cfg);
+        if (!cid) return null;
+        const payload = cid.length === 40 ? await this.recover(cfg,'code',cid) : await this.resolveCidWithConfig(cfg, cid);
+        if (!payload || !this.isCurrent(generation, cfg)) return null;
+        const handled = await this.maybeHandleForcedWebRedirect(payload, generation);
+        if (handled || !this.isCurrent(generation, cfg)) return null;
+        this.emit(payload, generation);
+        return this.isCurrent(generation, cfg) ? payload : null;
+    }
+
+    private pastedCid(text: string, cfg: NormalizedConfig): string | null {
+        if (typeof text !== 'string' || text.length > 2048) return null;
+        const value = text.trim();
+        const token = /^linkme:cid=([a-fA-F0-9]{8,64})$/.exec(value);
+        if (token) return token[1];
+        // Legacy landing pages copied a URL. Only the CID goes to the configured API.
+        if (/\s/.test(value) || !/^https:\/\//i.test(value)) return null;
         try {
-            const current = await Clipboard.getStringAsync();
-            if (!this.isCurrent(generation, cfg) || !current || !current.includes(cid)) {
-                return;
-            }
-            if (Clipboard.setStringAsync) {
-                await Clipboard.setStringAsync('');
-            } else if (Clipboard.setString) {
-                Clipboard.setString('');
-            } else {
-                return;
-            }
-            this.logDebug('pasteboard.cleared_cid', { cid });
-        } catch (err) {
-            this.logDebug('pasteboard.clear_failed', { message: err instanceof Error ? err.message : String(err) });
+            const url = new URL(value);
+            if (url.username || url.password || url.port) return null;
+            if (url.hostname !== 'li-nk.me' && !url.hostname.endsWith('.li-nk.me') &&
+                url.hostname !== new URL(cfg.baseUrl).hostname) return null;
+            const ids = url.searchParams.getAll('cid');
+            return ids.length === 1 && /^[a-fA-F0-9]{8,64}$/.test(ids[0]) ? ids[0] : null;
+        } catch {
+            return null;
         }
     }
 
@@ -440,7 +359,10 @@ class LinkMeController {
     }
 
     setUserId(userId: string | null): void {
-        if (this.userId !== (userId ?? undefined)) this.cancelPendingRequests();
+        if (this.userId !== (userId ?? undefined) || (userId === null && (this.lastWasAccount || this.pendingAccounts.size))) {
+            this.cancelPendingRequests();
+            this.clearAccountRecovery();
+        }
         this.userId = userId ?? undefined;
     }
 
@@ -509,6 +431,7 @@ class LinkMeController {
 
     dispose(): void {
         this.cancelPendingRequests();
+        this.clearAccountRecovery();
         this.linkingSubscription?.remove();
         this.linkingSubscription = null;
         this.listeners.clear();
@@ -575,7 +498,10 @@ class LinkMeController {
         }
         const cid = parsed.searchParams?.get('cid');
         let payload: LinkMePayload | null = null;
-        if (cid) {
+        const continuation = /\/continue\/([a-f0-9]{48})$/.exec(parsed.pathname);
+        if (continuation && parsed.protocol === 'https:' && !parsed.search && !parsed.hash) {
+            payload = await this.recover(cfg,'browser',continuation[1]);
+        } else if (cid) {
             payload = await this.resolveCid(cfg, cid);
         } else if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
             payload = await this.resolveUniversalLink(cfg, url);
@@ -777,9 +703,10 @@ class LinkMeController {
         };
     }
 
-    private emit(payload: LinkMePayload, generation: number): void {
+    private emit(payload: LinkMePayload, generation: number, account = false): void {
         if (generation !== this.generation || !this.ready) return;
         if (payload.navigationAllowed === false) return;
+        this.lastWasAccount = account;
         this.lastPayload = payload;
         for (const listener of this.listeners) {
             if (generation !== this.generation) break;
@@ -885,6 +812,18 @@ export function handleUrl(url: string): Promise<boolean> {
     return defaultController.handleUrl(url);
 }
 
+export function configureInstall(options: InstallOptions): Promise<boolean> {
+    return defaultController.configureInstall(options);
+}
+
+export function recoverAccount(reference: string, crossDevice = false): Promise<LinkMePayload | null> {
+    return defaultController.recoverAccount(reference, crossDevice);
+}
+
+export function claimPastedLink(text: string): Promise<LinkMePayload | null> {
+    return defaultController.claimPastedLink(text);
+}
+
 export function claimDeferredIfAvailable(): Promise<LinkMePayload | null> {
     return defaultController.claimDeferredIfAvailable();
 }
@@ -936,6 +875,18 @@ export class LinkMeClient {
 
     handleUrl(url: string): Promise<boolean> {
         return this.controller.handleUrl(url);
+    }
+
+    configureInstall(options: InstallOptions): Promise<boolean> {
+        return this.controller.configureInstall(options);
+    }
+
+    recoverAccount(reference: string, crossDevice = false): Promise<LinkMePayload | null> {
+        return this.controller.recoverAccount(reference, crossDevice);
+    }
+
+    claimPastedLink(text: string): Promise<LinkMePayload | null> {
+        return this.controller.claimPastedLink(text);
     }
 
     claimDeferredIfAvailable(): Promise<LinkMePayload | null> {
