@@ -27,8 +27,7 @@
       "expo-status-bar"
     ],
     "ios": {
-      "bundleIdentifier": "me.link.example",
-      "deploymentTarget": "27.2"
+      "bundleIdentifier": "me.link.example"
     },
     "android": {
       "package": "me.link.example"
