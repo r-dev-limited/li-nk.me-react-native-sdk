@@ -5,10 +5,14 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: test (${{ matrix.major }})
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, platform, Linux, X64]
     strategy:
       matrix:
         include:
@@ -18,16 +22,21 @@ jobs:
             major: '24'
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7.0.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm audit
+      - run: npm audit --prefix example-expo --package-lock-only
       - run: npm test
       - run: npm test -- --coverage
       - run: npm run build
       - name: Validate standalone Expo consumer
+        env:
+          EXPO_OFFLINE: '1'
         run: npm run test:expo-consumer
       - name: Check publish archive
         run: |
@@ -36,11 +45,13 @@ jobs:
 
   expo-consumer:
     name: Expo consumer (Android build and iOS release E2E)
-    # Expo/RN's current Apple package requires Swift 6.2, available with Xcode 26 on macos-26.
-    runs-on: macos-26
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, platform, macOS, ARM64]
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7.0.0
         with:
           node-version-file: '.nvmrc'
@@ -48,6 +59,14 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             example-expo/package-lock.json
+      - name: Check native build prerequisites
+        run: |
+          xcodebuild -version
+          command -v applesimutils
+          command -v pod
+          test -d "$HOME/Library/Android/sdk"
+          echo "ANDROID_HOME=$HOME/Library/Android/sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$HOME/Library/Android/sdk" >> "$GITHUB_ENV"
       - name: Install and build the SDK
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -70,16 +89,14 @@ jobs:
       - name: Build the Android consumer
         working-directory: example-expo/android
         run: ./gradlew assembleDebug --no-daemon
-      - name: Install applesimutils for Detox
-        run: |
-          brew tap wix-incubator/brew
-          brew trust wix-incubator/brew
-          brew install applesimutils
       - name: Build the iOS Detox framework
         working-directory: example-expo
-        run: |
-          npx detox clean-framework-cache
-          npx detox build-framework-cache
+        run: npx detox build-framework-cache
       - name: Run the iOS release consumer E2E
         working-directory: example-expo
-        run: npm run e2e:build:release && npm run e2e:test:release -- --headless --reuse --no-start
+        run: |
+          npm run e2e:build:release
+          IOS_DEVICE=$(xcrun simctl create "LinkMe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
+          export IOS_DEVICE
+          trap 'xcrun simctl delete "$IOS_DEVICE"' EXIT
+          npm run e2e:test:release -- --headless --reuse --no-start
